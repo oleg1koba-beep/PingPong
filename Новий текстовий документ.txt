@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Генератор Портретов с ИИ</title>
+    <!-- Подключение Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f7f9fc;
+        }
+        /* Анимация вращения для спиннера */
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        .spinner {
+            border: 4px solid rgba(255, 255, 255, 0.3);
+            border-top: 4px solid #f97316; /* Orange 500 */
+            border-radius: 50%;
+            width: 30px;
+            height: 30px;
+            animation: spin 1s linear infinite;
+        }
+        /* Установка пропорций 9:16 для контейнера изображения */
+        .aspect-9-16 {
+            aspect-ratio: 9 / 16;
+            width: 100%;
+            max-width: 300px; /* Ограничиваем ширину для лучшего вида на десктопе */
+        }
+    </style>
+</head>
+<body class="min-h-screen flex items-center justify-center p-4">
+
+    <div class="bg-white p-8 rounded-xl shadow-2xl w-full max-w-lg">
+        <h1 class="text-3xl font-extrabold text-gray-800 mb-6 text-center">Генератор Реалистичных Изображений</h1>
+        <p class="text-gray-600 mb-6 text-center">Нажмите кнопку, чтобы сгенерировать портрет по вашему описанию.</p>
+
+        <!-- Отображение промпта для информации -->
+        <div class="bg-indigo-50 p-4 rounded-lg mb-6 shadow-inner">
+            <h2 class="text-lg font-semibold text-indigo-800 mb-2">Запрос для ИИ:</h2>
+            <p id="promptText" class="text-indigo-700 text-sm italic">
+                Портрет молодой блондинки с очень длинными прямыми волосами до талии, в студийной обстановке, на ней стильный светло-розовый кроп-топ и светло-голубые джинсы, светлый фон, реалистичное фото, вертикальный формат 9:16.
+            </p>
+        </div>
+
+        <div class="flex justify-center mb-6">
+            <button id="generateButton"
+                    class="bg-fuchsia-600 hover:bg-fuchsia-700 text-white font-bold py-3 px-8 rounded-full transition duration-300 transform hover:scale-105 shadow-lg shadow-fuchsia-500/50 flex items-center">
+                Сгенерировать Изображение
+            </button>
+        </div>
+
+        <div id="loadingIndicator" class="hidden flex justify-center items-center h-16 mb-6">
+            <div class="spinner"></div>
+            <span class="ml-3 text-lg text-gray-600">Генерация...</span>
+        </div>
+
+        <div id="imageContainer" class="flex justify-center">
+            <div class="aspect-9-16 border-4 border-dashed border-gray-300 rounded-xl flex items-center justify-center text-center text-gray-500 text-sm overflow-hidden shadow-xl">
+                <p id="placeholderText">Нажмите "Сгенерировать", чтобы увидеть результат.</p>
+                <img id="generatedImage" src="" alt="Сгенерированное изображение" class="hidden w-full h-full object-cover">
+            </div>
+        </div>
+
+        <p id="errorMessage" class="text-red-600 mt-4 text-center hidden"></p>
+
+    </div>
+
+    <script>
+        // Глобальные переменные для элементов UI
+        const generateButton = document.getElementById('generateButton');
+        const loadingIndicator = document.getElementById('loadingIndicator');
+        const imageContainerDiv = document.getElementById('imageContainer').querySelector('div');
+        const generatedImage = document.getElementById('generatedImage');
+        const placeholderText = document.getElementById('placeholderText');
+        const errorMessage = document.getElementById('errorMessage');
+
+        // Ключ API (оставляем пустым, он будет предоставлен средой выполнения)
+        const apiKey = ""; 
+
+        // Запрос для модели (на английском для лучшей генерации)
+        const prompt = "Realistic full-body portrait of a beautiful 19-year-old blonde woman. Her straight hair is extremely long, reaching her waist. She is wearing a stylish light pink crop top and light blue jeans. Studio setting, bright light background. 9:16 aspect ratio.";
+
+        /**
+         * Выполняет вызов API с экспоненциальной задержкой.
+         * @param {number} maxRetries Максимальное количество попыток.
+         * @param {number} delay Начальная задержка в миллисекундах.
+         * @returns {Promise<string>} Base64-строка изображения.
+         */
+        async function fetchWithRetry(maxRetries = 3, delay = 1000) {
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key=${apiKey}`;
+            const payload = {
+                instances: [{ prompt: prompt }],
+                parameters: {
+                    sampleCount: 1,
+                    // Указываем желаемый аспект 9:16
+                    aspectRatio: "9:16"
+                }
+            };
+
+            for (let i = 0; i < maxRetries; i++) {
+                try {
+                    const response = await fetch(apiUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+
+                    if (!response.ok) {
+                        // Если это ошибка сервера 5xx, возможно, стоит повторить попытку
+                        if (response.status >= 500 && response.status < 600 && i < maxRetries - 1) {
+                            throw new Error(`Server error: ${response.status}. Retrying...`);
+                        } else {
+                            const errorData = await response.json();
+                            throw new Error(`API Error: ${response.statusText} - ${JSON.stringify(errorData)}`);
+                        }
+                    }
+
+                    const result = await response.json();
+                    
+                    if (result.predictions && result.predictions.length > 0 && result.predictions[0].bytesBase64Encoded) {
+                        return result.predictions[0].bytesBase64Encoded;
+                    } else {
+                        throw new Error("Неверный формат ответа API: данные изображения не найдены.");
+                    }
+
+                } catch (error) {
+                    console.error("Попытка генерации не удалась:", error);
+                    errorMessage.textContent = `Ошибка: ${error.message}`;
+                    if (i < maxRetries - 1) {
+                        // Экспоненциальная задержка
+                        await new Promise(resolve => setTimeout(resolve, delay * Math.pow(2, i)));
+                    } else {
+                        throw new Error("Не удалось сгенерировать изображение после всех попыток.");
+                    }
+                }
+            }
+        }
+
+        /**
+         * Основная функция для запуска генерации изображения.
+         */
+        async function generateImage() {
+            // Сброс состояния
+            errorMessage.textContent = '';
+            errorMessage.classList.add('hidden');
+            generatedImage.classList.add('hidden');
+            placeholderText.classList.add('hidden');
+            
+            // Показать загрузку
+            loadingIndicator.classList.remove('hidden');
+            generateButton.disabled = true;
+            generateButton.textContent = 'Генерация...';
+            generateButton.classList.remove('hover:bg-fuchsia-700');
+
+
+            try {
+                const base64Data = await fetchWithRetry();
+                
+                if (base64Data) {
+                    const imageUrl = `data:image/png;base64,${base64Data}`;
+                    generatedImage.src = imageUrl;
+                    generatedImage.alt = "Сгенерированный портрет";
+                    generatedImage.classList.remove('hidden');
+                    imageContainerDiv.style.border = 'none'; // Убираем пунктирную рамку
+                }
+            } catch (error) {
+                console.error("Критическая ошибка генерации:", error.message);
+                errorMessage.textContent = error.message;
+                errorMessage.classList.remove('hidden');
+                placeholderText.textContent = "Ошибка при генерации. Попробуйте снова.";
+                placeholderText.classList.remove('hidden');
+                imageContainerDiv.style.border = '4px dashed #ccc'; // Восстанавливаем рамку
+            } finally {
+                // Скрыть загрузку и восстановить кнопку
+                loadingIndicator.classList.add('hidden');
+                generateButton.disabled = false;
+                generateButton.textContent = 'Сгенерировать Изображение';
+                generateButton.classList.add('hover:bg-fuchsia-700');
+            }
+        }
+
+        // Обработчик события для кнопки
+        generateButton.addEventListener('click', generateImage);
+
+        // Инициализация при загрузке, чтобы текст-заполнитель был виден
+        window.onload = () => {
+             placeholderText.classList.remove('hidden');
+        };
+
+    </script>
+</body>
+</html>
